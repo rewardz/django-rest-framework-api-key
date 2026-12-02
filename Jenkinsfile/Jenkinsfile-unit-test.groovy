@@ -86,9 +86,7 @@ spec:
     AWS_REGION = 'ap-southeast-1'
     SOURCE_BRANCH = "${env.CHANGE_BRANCH}"
     tags = setTags(SOURCE_BRANCH, PR_NUM)
-    IMAGE_TAG_1_8 = "1-8-${tags.IMAGE_TAG}"
     IMAGE_TAG_1_11 = "1-11-${tags.IMAGE_TAG}"
-    CACHE_TAG_1_8 = 'cache-django-1-8'
     CACHE_TAG_1_11 = 'cache-django-1-11'
     DOCKERFILE = 'Dockerfile'
   }
@@ -117,39 +115,6 @@ spec:
     }
     stage('Build Image & Setup Infra') {
       parallel {
-        stage('Build docker image Django 1.8') {
-          steps {
-            container('nerdctl') {
-              script {
-                dockerLogin(ECR_REGISTRY, AWS_REGION)
-                sh """
-                  # Wait for buildkit to be ready
-                  until buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers; do
-                    echo "Waiting for buildkit to be ready..."
-                    sleep 5
-                  done
-
-                  cd django-rest-framework-api-key
-                  
-                  # Set BUILDKIT_HOST for nerdctl
-                  export BUILDKIT_HOST=unix:///run/buildkit/buildkitd.sock
-
-                  echo Build Final Image
-                  nerdctl build \
-                    --file ${DOCKERFILE} \
-                    --target django-rest-framework-api-key \
-                    --cache-from type=registry,ref=${ECR_REGISTRY}/${FINAL_IMAGE}:${CACHE_TAG_1_8} \
-                    --cache-to type=registry,ref=${ECR_REGISTRY}/${FINAL_IMAGE}:${CACHE_TAG_1_8},mode=max \
-                    --progress=plain -t ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8} .
-                  nerdctl push ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8}
-                  
-                  echo "Cleaning up final image from local storage"
-                  nerdctl rmi ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8} || echo "Final image already removed"
-                """
-              }
-            }
-          }
-        }
         stage('Build docker image Django 1.11') {
           steps {
             container('nerdctl') {
@@ -202,60 +167,6 @@ spec:
     }
     stage('Run Test') {
       parallel {
-        stage('Run Test Django 1.8') {
-          agent {
-              kubernetes {
-                  yaml """
-              apiVersion: v1
-              kind: Pod
-              metadata:
-                name: backend-1-8
-                namespace: ${NAMESPACE}
-              spec:
-                tolerations:
-                  - key: "cicd"
-                    operator: "Exists"
-                    effect: "NoSchedule"
-                affinity:
-                  nodeAffinity:
-                    requiredDuringSchedulingIgnoredDuringExecution:
-                      nodeSelectorTerms:
-                      - matchExpressions:
-                        - key: app
-                          operator: In
-                          values: ['cicd']
-                containers:
-                  - name: backend
-                    image: ${ECR_REGISTRY}/${FINAL_IMAGE}:${IMAGE_TAG_1_8}
-                    imagePullPolicy: Always
-                    command:
-                      - cat
-                    tty: true
-                    resources:
-                      limits:
-                          cpu: "256m"
-                          memory: "256Mi"
-                      requests:
-                          cpu: "256m"
-                          memory: "256Mi"
-              """
-              }
-          }
-          steps {
-              container('backend') {
-                  script {
-                      try {
-                          sh """
-                            cd /code && python runtests.py
-                          """
-                      } catch (Exception e) {
-                          echo "Tests failed"
-                          throw e
-                      }
-                  }
-              }
-          }
-        }
         stage('Run Test Django 1.11') {
           agent {
               kubernetes {
